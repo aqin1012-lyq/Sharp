@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import Layout from '../layout/Layout.vue'
 import { isLoggedIn } from '../api/auth'
+import { captureGmailCallback } from '../api/gmailConnection'
 
 const routes = [
   {
@@ -59,6 +60,8 @@ const routes = [
     ]
   }
 ]
+
+captureGmailCallback()
 
 const router = createRouter({
   history: createWebHistory(),

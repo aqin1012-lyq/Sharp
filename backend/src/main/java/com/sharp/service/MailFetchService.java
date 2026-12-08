@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 /**
- * 取件编排：按 provider 分发到 Graph / IMAP / 012e 三条链路，并统一凭据归一与校验。
+ * 按邮箱服务商和认证方式分发取件请求，统一凭据校验。
  * 原先这套逻辑是 MailController 的私有方法，Apple 的倒推接码也要用，故抽成服务。
  */
 @Service
@@ -23,6 +23,9 @@ public class MailFetchService {
 
     private final MailReaderService mailReaderService;
     private final GmailReaderService gmailReaderService;
+    private final GmailAppPasswordService gmailAppPasswordService;
+    private final GmailOAuthService gmailOAuthService;
+    private final GmailApiReaderService gmailApiReaderService;
     private final Mail012eService mail012eService;
     private final EmailAccountRepository accountRepository;
 
@@ -31,20 +34,42 @@ public class MailFetchService {
 
     public MailFetchService(MailReaderService mailReaderService,
                             GmailReaderService gmailReaderService,
+                            GmailAppPasswordService gmailAppPasswordService,
+                            GmailOAuthService gmailOAuthService,
+                            GmailApiReaderService gmailApiReaderService,
                             Mail012eService mail012eService,
                             EmailAccountRepository accountRepository) {
         this.mailReaderService = mailReaderService;
         this.gmailReaderService = gmailReaderService;
+        this.gmailAppPasswordService = gmailAppPasswordService;
+        this.gmailOAuthService = gmailOAuthService;
+        this.gmailApiReaderService = gmailApiReaderService;
         this.mail012eService = mail012eService;
         this.accountRepository = accountRepository;
     }
 
-    /** 按请求里的凭据取件：传了 accountId 就用库里的账号，否则用请求里直接给的凭据。 */
+    /** 使用 Google 授权连接、已入库账号或请求提供的凭据取件。 */
     public List<MailMessageDto> fetchByRequest(MailFetchRequest req) {
-        Creds c = req.getAccountId() != null ? fromAccount(req) : fromRequest(req);
         int limit = req.getLimit() == null ? 10 : Math.min(Math.max(req.getLimit(), 1), 30);
         String folder = isBlank(req.getFolder()) ? "all" : req.getFolder();
-        return fetch(c, folder, limit);
+        if (Boolean.TRUE.equals(req.getSaveGmailAccount())) {
+            if (!"gmail".equals(normalizeProvider(req.getProvider())) || !"password".equalsIgnoreCase(req.getAuthMode())
+                    || req.getAccountId() != null || !isBlank(req.getConnectionId())) {
+                throw new IllegalArgumentException("只有手动输入 Gmail 应用专用密码才能保存连接");
+            }
+            return gmailAppPasswordService.fetchAndSave(req.getEmail(), req.getPassword(), folder, limit);
+        }
+        if ("google".equalsIgnoreCase(req.getAuthMode())) {
+            if (!"gmail".equals(normalizeProvider(req.getProvider())) || req.getAccountId() != null) {
+                throw new IllegalArgumentException("Google 授权取件需要使用 Gmail 授权连接");
+            }
+            String accessToken = gmailOAuthService.requireAccessToken(req.getConnectionId());
+            return gmailApiReaderService.fetch(accessToken, folder, limit);
+        }
+        if (req.getAccountId() != null) {
+            return fetchFromAccount(req, folder, limit);
+        }
+        return fetch(fromRequest(req), folder, limit);
     }
 
     /** 用已入库的账号取件（Apple 倒推接码走这个）。 */
@@ -78,7 +103,7 @@ public class MailFetchService {
             if (isBlank(c.email) || isBlank(c.password)) {
                 throw new IllegalArgumentException("Gmail 应用专用密码方式需 email 与 password（16 位 app password）");
             }
-            return gmailReaderService.fetchByAppPassword(c.email, c.password, folder, limit);
+            return gmailReaderService.fetchByAppPassword(c.email, c.password.replaceAll("(?U)\\s+", ""), folder, limit);
         }
         if (isBlank(c.email) || isBlank(c.refreshToken) || isBlank(c.clientId) || isBlank(c.clientSecret)) {
             throw new IllegalArgumentException("Gmail OAuth 方式需 email、refreshToken、clientId、clientSecret");
@@ -95,11 +120,18 @@ public class MailFetchService {
         return defaultClientId == null ? "" : defaultClientId.trim();
     }
 
-    /** 从已入库账号取凭据，provider 由 emailType 决定。 */
-    private Creds fromAccount(MailFetchRequest req) {
+    /** 已存 Gmail 的应用专用密码由每个登录用户单独绑定。 */
+    private List<MailMessageDto> fetchFromAccount(MailFetchRequest req, String folder, int limit) {
+        boolean bindingMode = isBlank(req.getAuthMode()) || "password".equalsIgnoreCase(req.getAuthMode());
+        if (bindingMode && "gmail".equals(normalizeProvider(req.getProvider()))) {
+            return gmailAppPasswordService.fetch(req.getAccountId(), folder, limit);
+        }
         EmailAccount acc = accountRepository.findById(req.getAccountId())
                 .orElseThrow(() -> new IllegalArgumentException("账号不存在：" + req.getAccountId()));
-        return credsOf(acc, req.getClientSecret(), req.getAuthMode());
+        if (bindingMode && "gmail".equals(normalizeProvider(acc.getEmailType()))) {
+            return gmailAppPasswordService.fetch(req.getAccountId(), folder, limit);
+        }
+        return fetch(credsOf(acc, req.getClientSecret(), req.getAuthMode()), folder, limit);
     }
 
     private Creds credsOf(EmailAccount acc, String clientSecret, String authMode) {
