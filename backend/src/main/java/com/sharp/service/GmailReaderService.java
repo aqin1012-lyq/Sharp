@@ -3,27 +3,36 @@ package com.sharp.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sharp.dto.MailMessageDto;
-import jakarta.mail.Folder;
+import jakarta.mail.AuthenticationFailedException;
 import jakarta.mail.FetchProfile;
+import jakarta.mail.Folder;
 import jakarta.mail.Message;
+import jakarta.mail.MessageRemovedException;
+import jakarta.mail.MessagingException;
 import jakarta.mail.Session;
 import jakarta.mail.Store;
-import jakarta.mail.internet.InternetAddress;
+import org.eclipse.angus.mail.imap.IMAPFolder;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import javax.net.ssl.SSLException;
+import java.io.IOException;
+import java.net.ConnectException;
 import java.net.URI;
 import java.net.URLEncoder;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 
 /**
@@ -35,6 +44,10 @@ import java.util.Properties;
  */
 @Service
 public class GmailReaderService {
+
+    private static final int MAX_PREFETCH_MESSAGE_BYTES = 256 * 1024;
+    private static final int MAX_PREFETCH_FOLDER_BYTES = 1024 * 1024;
+    private static final int BODY_FETCH_BLOCK_BYTES = 64 * 1024;
 
     @Value("${gmail-reader.token-url}")
     private String tokenUrl;
@@ -52,8 +65,6 @@ public class GmailReaderService {
     private int readTimeoutMs;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
-
-    private static final DateTimeFormatter ISO = DateTimeFormatter.ISO_OFFSET_DATE_TIME;
 
     /** 用 refresh_token 经 Google OAuth2 换 access_token。失败时把 Google 返回的错误原文抛出。 */
     public String getAccessToken(String clientId, String clientSecret, String refreshToken) {
@@ -105,13 +116,44 @@ public class GmailReaderService {
         return fetch(email, appPassword, false, folder, limit);
     }
 
-    /** 连接 imap.gmail.com 读取最新邮件。xoauth2=true 用 XOAUTH2 机制，否则用普通 LOGIN。 */
-    private List<MailMessageDto> fetch(String email, String secret, boolean xoauth2, String folder, int limit) {
+    /** 用同样的 IMAP 登录流程验证应用专用密码，登录后立即关闭连接。 */
+    public void verifyAppPassword(String email, String appPassword) {
+        closeStore(connect(email, appPassword, false));
+    }
+
+    private Store connect(String email, String secret, boolean xoauth2) {
+        Store store = null;
+        boolean connected = false;
+        try {
+            store = createStore(xoauth2);
+            store.connect(imapHost, imapPort, email, secret);
+            connected = true;
+            return store;
+        } catch (AuthenticationFailedException e) {
+            if (!xoauth2 && isAppPasswordRejection(e)) {
+                throw new AppPasswordRejectedException();
+            }
+            throw new IllegalArgumentException(xoauth2
+                    ? "Gmail 拒绝了 IMAP OAuth 登录，请检查授权"
+                    : "Gmail 拒绝了 IMAP 登录，请检查账号的安全设置后重试");
+        } catch (MessagingException e) {
+            throw new IllegalArgumentException("无法连接 Gmail IMAP" + connectionDetail(e));
+        } finally {
+            if (!connected) {
+                closeStore(store);
+            }
+        }
+    }
+
+    Store createStore(boolean xoauth2) throws MessagingException {
         Properties props = new Properties();
         props.put("mail.store.protocol", "imaps");
         props.put("mail.imaps.host", imapHost);
         props.put("mail.imaps.port", String.valueOf(imapPort));
         props.put("mail.imaps.ssl.enable", "true");
+        props.put("mail.imaps.ssl.checkserveridentity", "true");
+        props.put("mail.imaps.peek", "true");
+        props.put("mail.imaps.fetchsize", String.valueOf(BODY_FETCH_BLOCK_BYTES));
         props.put("mail.imaps.connectiontimeout", String.valueOf(connectTimeoutMs));
         props.put("mail.imaps.timeout", String.valueOf(readTimeoutMs));
         props.put("mail.imaps.writetimeout", String.valueOf(readTimeoutMs));
@@ -120,140 +162,177 @@ public class GmailReaderService {
             props.put("mail.imaps.auth.login.disable", "true");
             props.put("mail.imaps.auth.plain.disable", "true");
         }
+        return Session.getInstance(props).getStore("imaps");
+    }
 
-        Session session = Session.getInstance(props);
+    /** 连接 Gmail IMAP 并读取所选文件夹的最新邮件。 */
+    private List<MailMessageDto> fetch(String email, String secret, boolean xoauth2, String folder, int limit) {
+        String selection = MailTextUtil.isBlank(folder) ? "all" : folder.trim().toLowerCase(Locale.ROOT);
+        boolean wantInbox = "inbox".equals(selection) || "all".equals(selection);
+        boolean wantJunk = "junk".equals(selection) || "all".equals(selection);
+        if (!wantInbox && !wantJunk) {
+            throw new IllegalArgumentException("Gmail 邮件文件夹只支持收件箱和垃圾邮件");
+        }
+        int maxResults = Math.min(Math.max(limit, 1), 30);
+        Store store = connect(email, secret, xoauth2);
         List<MailMessageDto> result = new ArrayList<>();
-        Store store = null;
         try {
-            store = session.getStore("imaps");
-            // XOAUTH2 下 password 位置传 access_token；应用专用密码则直接传密码
-            store.connect(imapHost, email, secret);
-
-            String f = folder == null ? "all" : folder.trim().toLowerCase();
-            boolean wantInbox = "inbox".equals(f) || "all".equals(f);
-            boolean wantJunk = "junk".equals(f) || "all".equals(f);
-
             if (wantInbox) {
-                readFolder(store, "INBOX", "收件箱", limit, result);
+                Folder inbox = store.getFolder("INBOX");
+                if (inbox == null || !inbox.exists()) {
+                    throw new IllegalArgumentException("Gmail IMAP 中找不到收件箱");
+                }
+                readFolder(inbox, "收件箱", maxResults, result);
             }
             if (wantJunk) {
-                // Gmail 垃圾箱是特殊文件夹 [Gmail]/Spam（本地化环境名可能不同，用配置项）
-                readFolder(store, spamFolder, "垃圾箱", limit, result);
-            }
-            result.sort((a, b) -> nullSafe(b.getDate()).compareTo(nullSafe(a.getDate())));
-            if (result.size() > limit) {
-                return new ArrayList<>(result.subList(0, limit));
-            }
-            return result;
-        } catch (Exception e) {
-            throw new IllegalArgumentException("Gmail IMAP 取件失败：" + e.getMessage()
-                    + "｜方式=" + (xoauth2 ? "OAuth(XOAUTH2)" : "应用专用密码")
-                    + "，邮箱=" + nullSafe(email) + "，IMAP=" + imapHost + ":" + imapPort);
-        } finally {
-            if (store != null) {
-                try {
-                    store.close();
-                } catch (Exception ignore) {
-                    // 关闭失败不影响已取回的结果
+                Folder spam = findSpam(store);
+                if (spam != null) {
+                    readFolder(spam, "垃圾箱", maxResults, result);
+                } else if (!wantInbox) {
+                    throw new IllegalArgumentException("Gmail IMAP 中找不到垃圾邮件文件夹");
                 }
             }
+            return result.stream()
+                    .sorted(Comparator.comparing(GmailReaderService::receivedAt).reversed())
+                    .limit(maxResults)
+                    .toList();
+        } catch (MessagingException e) {
+            throw new IllegalArgumentException("无法获取 Gmail IMAP 文件夹" + connectionDetail(e));
+        } finally {
+            closeStore(store);
         }
     }
 
-    /** 读取单个文件夹的最新 limit 封；文件夹不存在返回 false。 */
-    private boolean readFolder(Store store, String name, String label, int limit, List<MailMessageDto> out) {
-        Folder box = null;
-        try {
-            box = store.getFolder(name);
-            if (box == null || !box.exists()) {
-                return false;
+    private Folder findSpam(Store store) throws MessagingException {
+        Folder configured = store.getFolder(spamFolder);
+        if (configured != null && configured.exists()) {
+            return configured;
+        }
+        for (Folder folder : store.getDefaultFolder().list("*")) {
+            if (folder instanceof IMAPFolder imapFolder) {
+                for (String attribute : imapFolder.getAttributes()) {
+                    if ("\\Junk".equalsIgnoreCase(attribute)) {
+                        return folder;
+                    }
+                }
             }
+        }
+        return null;
+    }
+
+    /** 只读打开文件夹，跳过取件期间已删除的单封邮件。 */
+    private void readFolder(Folder box, String label, int limit, List<MailMessageDto> out) {
+        try {
             box.open(Folder.READ_ONLY);
             int total = box.getMessageCount();
             if (total <= 0) {
-                return true;
+                return;
             }
             int start = Math.max(1, total - limit + 1);
             Message[] msgs = box.getMessages(start, total);
-            // 一次性预取信封/标志/正文结构 + 全部邮件头，减少逐封往返（高延迟网络下是超时主因）
+            // Angus 的 ENVELOPE 请求也会返回接收时间和 RFC822.SIZE。
             FetchProfile fp = new FetchProfile();
             fp.add(FetchProfile.Item.ENVELOPE);
             fp.add(FetchProfile.Item.CONTENT_INFO);
-            fp.add(org.eclipse.angus.mail.imap.IMAPFolder.FetchProfileItem.HEADERS);
+            fp.add(IMAPFolder.FetchProfileItem.HEADERS);
             box.fetch(msgs, fp);
+            prefetchSmallMessages(box, msgs);
             // getMessages 按邮件号升序（旧→新），倒序成新→旧
             for (int i = msgs.length - 1; i >= 0; i--) {
-                out.add(toDto(msgs[i], label));
+                Message message = msgs[i];
+                try {
+                    Date date = message.getReceivedDate();
+                    if (date == null) {
+                        date = message.getSentDate();
+                    }
+                    out.add(GmailMessageParser.toMessage(message, label, date == null ? null : date.toInstant()));
+                } catch (MessageRemovedException ignore) {
+                    // 邮件在获取列表后被删除。
+                }
             }
-            return true;
-        } catch (Exception e) {
-            // 单个文件夹读取失败不影响其他文件夹
-            return box != null;
+        } catch (MessagingException | IOException e) {
+            throw new IllegalArgumentException("读取 Gmail " + label + "失败" + connectionDetail(e));
         } finally {
-            if (box != null && box.isOpen()) {
+            if (box.isOpen()) {
                 try {
                     box.close(false);
-                } catch (Exception ignore) {
+                } catch (MessagingException ignore) {
                     // 忽略关闭异常
                 }
             }
         }
     }
 
-    private MailMessageDto toDto(Message msg, String folderLabel) throws Exception {
-        MailMessageDto dto = new MailMessageDto();
-        dto.setFolder(folderLabel);
-        dto.setSubject(MailTextUtil.decodeMime(msg.getSubject()));
-
-        jakarta.mail.Address[] froms = msg.getFrom();
-        if (froms != null && froms.length > 0 && froms[0] instanceof InternetAddress ia) {
-            dto.setFrom(ia.getAddress());
-            dto.setFromName(MailTextUtil.decodeMime(ia.getPersonal()));
-        } else if (froms != null && froms.length > 0) {
-            dto.setFrom(froms[0].toString());
+    private static void prefetchSmallMessages(Folder box, Message[] messages) throws MessagingException {
+        int remainingBytes = MAX_PREFETCH_FOLDER_BYTES;
+        List<Message> smallMessages = new ArrayList<>();
+        for (int i = messages.length - 1; i >= 0; i--) {
+            Message message = messages[i];
+            try {
+                int size = message.getSize();
+                if (size > 0 && size <= MAX_PREFETCH_MESSAGE_BYTES && size <= remainingBytes) {
+                    smallMessages.add(message);
+                    remainingBytes -= size;
+                }
+            } catch (MessageRemovedException ignore) {
+                // 邮件在获取列表后被删除。
+            }
         }
-
-        Date received = msg.getReceivedDate() != null ? msg.getReceivedDate() : msg.getSentDate();
-        if (received != null) {
-            dto.setDate(received.toInstant().atZone(ZoneId.systemDefault()).format(ISO));
+        if (!smallMessages.isEmpty()) {
+            // BODY.PEEK[] 缓存整封小邮件。大邮件仍按 MIME 部分读取，避免下载附件。
+            FetchProfile body = new FetchProfile();
+            body.add(IMAPFolder.FetchProfileItem.MESSAGE);
+            box.fetch(smallMessages.toArray(Message[]::new), body);
         }
+    }
 
-        dto.setTo(MailTextUtil.joinAddresses(msg.getRecipients(Message.RecipientType.TO)));
-        dto.setCc(MailTextUtil.joinAddresses(msg.getRecipients(Message.RecipientType.CC)));
-        dto.setReplyTo(MailTextUtil.joinAddresses(msg.getReplyTo()));
-        dto.setForwardedTo(MailTextUtil.extractForwardedTo(headersOf(msg)));
+    private static void closeStore(Store store) {
+        if (store != null) {
+            try {
+                store.close();
+            } catch (MessagingException ignore) {
+                // 关闭失败不影响已完成的验证或取件。
+            }
+        }
+    }
 
-        String body = MailTextUtil.extractText(msg);
-        dto.setBody(body);
-        dto.setBodyHtml(MailTextUtil.sanitizeHtml(MailTextUtil.extractHtml(msg)));
-        dto.setPreview(MailTextUtil.trim(body.replaceAll("\\s+", " ").trim(), 200));
-        dto.setVerifyCode(MailTextUtil.extractCode(dto.getSubject(), body));
-        return dto;
+    private static Instant receivedAt(MailMessageDto message) {
+        return message.getDate() == null ? Instant.MIN : Instant.parse(message.getDate());
+    }
+
+    private static boolean isAppPasswordRejection(AuthenticationFailedException exception) {
+        String response = exception.getMessage();
+        if (response == null) {
+            return false;
+        }
+        String lower = response.toLowerCase(Locale.ROOT);
+        return lower.contains("[authenticationfailed]") || lower.contains("invalid credentials")
+                || lower.contains("application-specific password required")
+                || lower.contains("username and password not accepted");
+    }
+
+    private static String connectionDetail(Exception exception) {
+        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SocketTimeoutException) {
+                return "，连接超时";
+            }
+            if (cause instanceof SSLException) {
+                return "，TLS 连接或证书校验失败";
+            }
+            if (cause instanceof UnknownHostException || cause instanceof ConnectException) {
+                return "，请检查到 Gmail 的网络连接";
+            }
+        }
+        return "，请稍后重试";
     }
 
     private static String enc(String s) {
         return URLEncoder.encode(s == null ? "" : s, StandardCharsets.UTF_8);
     }
 
-    /** 整封邮件头 → 不区分大小写的 name → values（供提取投递链路）。读不到就返回空表。 */
-    private static java.util.Map<String, java.util.List<String>> headersOf(Message msg) {
-        java.util.Map<String, java.util.List<String>> out =
-                new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        try {
-            java.util.Enumeration<jakarta.mail.Header> e = msg.getAllHeaders();
-            while (e.hasMoreElements()) {
-                jakarta.mail.Header h = e.nextElement();
-                if (h.getName() != null && h.getValue() != null) {
-                    out.computeIfAbsent(h.getName(), k -> new ArrayList<>()).add(h.getValue());
-                }
-            }
-        } catch (Exception ignore) {
-            // 单封读头失败不影响其余字段
+    public static final class AppPasswordRejectedException extends IllegalArgumentException {
+        public AppPasswordRejectedException() {
+            super("Gmail 拒绝了应用专用密码，请确认邮箱地址或重新生成应用专用密码");
         }
-        return out;
-    }
-
-    private static String nullSafe(String s) {
-        return s == null ? "" : s;
     }
 }

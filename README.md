@@ -8,6 +8,27 @@
 
 > 为何用 Graph 而非 IMAP：个人账号(outlook.com/hotmail/live)的 IMAP OAuth2 自 2024-12 起存在微软服务端回归（token 认证成功但 IMAP 会话被拒），Graph REST 接口不受影响。因此 token 需具备 `Mail.Read` 权限（受众为 `graph.microsoft.com`）。
 
+## 从已存 Gmail 账号取件
+
+1. 在 Google 账号开启两步验证，为 Sharp 生成一个应用专用密码。[Google 应用专用密码](https://myaccount.google.com/apppasswords)
+2. 在「邮件取件」依次选择 Gmail、「应用专用密码」和「从已存账号」，搜索并选中邮箱。首次使用时，输入 Google 生成的密码，点击「验证并保存」。
+3. 连接建立后，选择收件箱或垃圾邮件，点击「取件」查看邮件列表。可以切换到同一个 Sharp 用户已连接的其他 Gmail 账号。
+
+也可以选择「手动填写」，输入 Gmail 地址和应用专用密码后点击「取件并保存」。成功后，邮箱会出现在「从已存账号」中，下次选中即可取件。
+
+已验证的应用专用密码由后端加密保存，与当前 Sharp 用户和邮箱绑定。重启后端后仍可直接取件。点击「解除绑定并移除密码」会删除保存的凭据，Google 撤销密码后可重新验证。
+
+启动脚本使用 `backend/.sharp-data/gmail` 保存凭据和加密密钥。可用环境变量 `GMAIL_APP_PASSWORD_STORE_DIR` 指定其他持久目录。部署或迁移时，相关数据依赖同目录下的 `key.bin`。
+
+## 配置 Gmail 的 Google OAuth 授权
+
+1. 在 Google Cloud 项目中启用 Gmail API。配置 Google Auth Platform 的同意屏幕和 `https://www.googleapis.com/auth/gmail.readonly` 权限。对于处于测试状态的外部应用，把要登录的 Google 账号加入测试用户。
+2. 创建「Web 应用」类型的 OAuth 客户端，在「已获授权的重定向 URI」中添加 `http://localhost:5173/mail-reader`。部署到服务器时，添加实际的 HTTPS 邮件取件页面地址。
+3. 在启动后端的环境中设置 `GMAIL_OAUTH_CLIENT_ID` 和 `GMAIL_OAUTH_CLIENT_SECRET`。服务器部署时同时设置 `GMAIL_OAUTH_REDIRECT_URI`，值应与 Google Cloud 中登记的地址逐字一致。重启后端使配置生效。
+4. 用浏览器打开 [邮件取件](http://localhost:5173/mail-reader)，从与回调 URI 相同的域名和端口登录 Sharp。选择 Gmail 和「Google 授权」，在 Google 页面登录并同意只读访问。回到取件页后选择收件箱或垃圾邮件，点击「取件」。
+
+Google 授权连接随访问令牌过期而失效，后端重启后需要重新授权。浏览器只保留当前标签页的连接 ID，Google 访问令牌保存在后端内存中。[Google OAuth 设置说明](https://developers.google.com/identity/protocols/oauth2/web-server)
+
 ## 目录结构
 
 ```
