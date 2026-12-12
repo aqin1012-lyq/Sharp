@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS `email_account` (
     `country`        VARCHAR(64)  DEFAULT NULL COMMENT '国家(gmail)',
     `auth_key`       TEXT         DEFAULT NULL COMMENT '辅助验证码 / 2FA 备用码(gmail)',
     `extra_url`      VARCHAR(1024) DEFAULT NULL COMMENT '附加链接: gmail 链接 / 012e 取件链接',
+    `antigravity_auth_url` VARCHAR(2048) DEFAULT NULL COMMENT 'Antigravity 授权链接',
     `refresh_token`  TEXT         DEFAULT NULL COMMENT 'refresh token(outlook)',
     `client_id`      VARCHAR(128) DEFAULT NULL COMMENT 'client id(outlook)',
     `note`           VARCHAR(1024) DEFAULT NULL COMMENT '备注 / 说明(outlook)',
@@ -178,6 +179,10 @@ CREATE TABLE IF NOT EXISTS `supplier` (
 -- ALTER TABLE `email_account`
 --     MODIFY COLUMN `auth_key`     TEXT COMMENT '辅助验证码 / 2FA 备用码(gmail)',
 --     MODIFY COLUMN `recovery_key` TEXT COMMENT 'key / 备用邮箱密码(gmail)';
+--
+-- [新增] Antigravity 授权链接：已有库需执行一次：
+-- ALTER TABLE `email_account`
+--     ADD COLUMN `antigravity_auth_url` VARCHAR(2048) DEFAULT NULL COMMENT 'Antigravity 授权链接' AFTER `extra_url`;
 --
 -- [2026-09-20] 新增 created_by（录入人统计）：
 -- ALTER TABLE `email_account`

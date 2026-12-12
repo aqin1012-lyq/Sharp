@@ -17,6 +17,10 @@
           <el-icon><Message /></el-icon>
           <span>邮箱管理</span>
         </el-menu-item>
+        <el-menu-item index="/email-batch-copy">
+          <el-icon><CopyDocument /></el-icon>
+          <span>批量复制</span>
+        </el-menu-item>
         <el-menu-item index="/mail-reader">
           <el-icon><Promotion /></el-icon>
           <span>邮件取件</span>

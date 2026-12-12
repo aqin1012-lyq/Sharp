@@ -28,6 +28,12 @@ const routes = [
         meta: { title: '邮箱管理' }
       },
       {
+        path: 'email-batch-copy',
+        name: 'EmailBatchCopy',
+        component: () => import('../views/EmailBatchCopy.vue'),
+        meta: { title: '批量复制' }
+      },
+      {
         path: 'mail-reader',
         name: 'MailReader',
         component: () => import('../views/MailReader.vue'),

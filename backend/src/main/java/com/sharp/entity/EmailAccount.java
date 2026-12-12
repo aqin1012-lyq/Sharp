@@ -62,6 +62,10 @@ public class EmailAccount {
     @Column(name = "extra_url", length = 1024)
     private String extraUrl;
 
+    /** Antigravity 授权链接 */
+    @Column(name = "antigravity_auth_url", length = 2048)
+    private String antigravityAuthUrl;
+
     /** refresh token（outlook） */
     @Lob
     @Column(name = "refresh_token", columnDefinition = "TEXT")
