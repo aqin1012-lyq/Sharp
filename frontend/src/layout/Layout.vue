@@ -37,13 +37,9 @@
           <el-icon><Connection /></el-icon>
           <span>供应商管理</span>
         </el-menu-item>
-        <el-menu-item index="/proxy-format">
-          <el-icon><Sort /></el-icon>
-          <span>代理格式转换</span>
-        </el-menu-item>
-        <el-menu-item index="/proxy-quality">
-          <el-icon><Aim /></el-icon>
-          <span>代理质量检测</span>
+        <el-menu-item index="/proxy-tools">
+          <el-icon><Tools /></el-icon>
+          <span>代理工具</span>
         </el-menu-item>
         <el-menu-item index="/stats">
           <el-icon><DataAnalysis /></el-icon>

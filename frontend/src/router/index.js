@@ -58,16 +58,20 @@ const routes = [
         meta: { title: '供应商管理' }
       },
       {
+        path: 'proxy-tools',
+        name: 'ProxyTools',
+        component: () => import('../views/ProxyTools.vue'),
+        meta: { title: '代理工具' }
+      },
+      {
         path: 'proxy-format',
         name: 'ProxyFormat',
-        component: () => import('../views/ProxyFormat.vue'),
-        meta: { title: '代理格式转换' }
+        redirect: (to) => ({ name: 'ProxyTools', query: { ...to.query, tab: 'format' }, hash: to.hash })
       },
       {
         path: 'proxy-quality',
         name: 'ProxyQuality',
-        component: () => import('../views/ProxyQuality.vue'),
-        meta: { title: '代理质量检测' }
+        redirect: (to) => ({ name: 'ProxyTools', query: { ...to.query, tab: 'quality' }, hash: to.hash })
       },
       {
         path: 'stats',
