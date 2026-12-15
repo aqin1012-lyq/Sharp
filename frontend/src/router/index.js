@@ -58,6 +58,18 @@ const routes = [
         meta: { title: '供应商管理' }
       },
       {
+        path: 'proxy-format',
+        name: 'ProxyFormat',
+        component: () => import('../views/ProxyFormat.vue'),
+        meta: { title: '代理格式转换' }
+      },
+      {
+        path: 'proxy-quality',
+        name: 'ProxyQuality',
+        component: () => import('../views/ProxyQuality.vue'),
+        meta: { title: '代理质量检测' }
+      },
+      {
         path: 'stats',
         name: 'StatsEntry',
         component: () => import('../views/StatsEntry.vue'),
