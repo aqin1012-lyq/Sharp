@@ -73,6 +73,7 @@
               <span v-if="emailType === 'gmail'">gmail 按原始串里有没有 “|” 自动切换两套布局。</span>
               <span v-if="emailType === 'auto'">自动识别：含数据表全部字段，可自定义顺序；逐行按邮箱后缀归类（不限三种，其余记为该域名），
               每行含 “|” 按 “|” 否则按 “----” 切段。</span>
+              <span>Antigravity 授权链接默认放在字段末尾，旧格式没有这一段时留空；可拖动到原始数据对应的位置。</span>
               <span v-if="isCustomOrder" class="custom-flag">已自定义</span>
             </div>
           </div>
@@ -189,6 +190,27 @@
                       </a>
                       <span v-else class="cell-empty">—</span>
                       <el-icon v-if="row.extraUrl" class="copy-icon" title="复制链接" @click="copyText(row.extraUrl, '已复制链接')">
+                        <CopyDocument />
+                      </el-icon>
+                    </span>
+                    <!-- Antigravity 授权链接：独立字段，可点击 + 复制 -->
+                    <span v-else-if="col.key === 'antigravityAuthUrl'" class="cell-val">
+                      <a
+                        v-if="row.antigravityAuthUrl"
+                        :href="row.antigravityAuthUrl"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="cell-link"
+                      >
+                        {{ maskIf('antigravityAuthUrl', row.antigravityAuthUrl) }}
+                      </a>
+                      <span v-else class="cell-empty">—</span>
+                      <el-icon
+                        v-if="row.antigravityAuthUrl"
+                        class="copy-icon"
+                        title="复制 Antigravity 授权链接"
+                        @click="copyText(row.antigravityAuthUrl, '已复制 Antigravity 授权链接')"
+                      >
                         <CopyDocument />
                       </el-icon>
                     </span>
@@ -466,6 +488,7 @@ const stats = reactive({ total: 0, gmail: 0, e012: 0, outlook: 0 })
 // 解析模板：默认字段顺序 + 分隔符 + 列宽。色块就是解析依据，第 N 段写入第 N 个字段。
 // key 与后端 EmailAccount 字段同名；"ignore" 是占位段（原始串里固定出现的 "cookie" 标记），不入库也不成列。
 // gmail 有两套布局（"|" 8 段 / "----" 5 段），按输入框里的原始串自动切换，各自记各自的顺序。
+// Antigravity 授权链接追加在字段末尾，旧格式缺少该段时自动留空，可拖动到实际位置。
 const UUID_TOKEN = [
   { key: 'uuid', label: 'UUID', width: 200 },
   { key: 'token', label: 'token', width: 220 }
@@ -485,7 +508,8 @@ const fieldDefs = {
       { key: 'authKey', label: '辅助验证码', width: 200 },
       { key: 'extraUrl', label: '链接', width: 200 },
       { key: 'note', label: '说明', width: 200 },
-      ...UUID_TOKEN
+      ...UUID_TOKEN,
+      { key: 'antigravityAuthUrl', label: 'Antigravity 授权链接', width: 280 }
     ]
   },
   'gmail-dash': {
@@ -498,7 +522,8 @@ const fieldDefs = {
       { key: 'authKey', label: '2FA备用码', width: 200 },
       { key: 'extraUrl', label: '2FA链接', width: 240 },
       { key: 'note', label: '说明', width: 200 },
-      ...UUID_TOKEN
+      ...UUID_TOKEN,
+      { key: 'antigravityAuthUrl', label: 'Antigravity 授权链接', width: 280 }
     ]
   },
   '012e': {
@@ -509,7 +534,8 @@ const fieldDefs = {
       { key: 'password', label: '密码', width: 120 },
       { key: 'extraUrl', label: '取件链接', width: 320 },
       { key: 'note', label: '说明', width: 200 },
-      ...UUID_TOKEN
+      ...UUID_TOKEN,
+      { key: 'antigravityAuthUrl', label: 'Antigravity 授权链接', width: 280 }
     ]
   },
   outlook: {
@@ -544,7 +570,8 @@ const fieldDefs = {
       { key: 'clientId', label: 'clientId', width: 180 },
       { key: 'note', label: '说明', width: 180 },
       { key: 'cookie', label: 'cookie', width: 200 },
-      ...UUID_TOKEN
+      ...UUID_TOKEN,
+      { key: 'antigravityAuthUrl', label: 'Antigravity 授权链接', width: 280 }
     ]
   }
 }
@@ -1053,7 +1080,7 @@ watch(previewList, () => {
 
 // 敏感字段掩码
 const previewMasked = ref(false)
-const SENSITIVE = new Set(['password', 'recoveryKey', 'authKey', 'cookie', 'token', 'refreshToken'])
+const SENSITIVE = new Set(['password', 'recoveryKey', 'authKey', 'cookie', 'token', 'refreshToken', 'antigravityAuthUrl'])
 function maskVal(v) {
   if (!v) return ''
   if (v.length <= 2) return '••'
@@ -1106,6 +1133,7 @@ const fullColumns = [
   { prop: 'country', label: '国家', width: 100 },
   { prop: 'authKey', label: '辅助验证码', width: 200 },
   { prop: 'extraUrl', label: '链接', width: 240 },
+  { prop: 'antigravityAuthUrl', label: 'Antigravity 授权链接', width: 280 },
   { prop: 'refreshToken', label: 'refreshToken', width: 220 },
   { prop: 'clientId', label: 'clientId', width: 200 },
   { prop: 'note', label: '说明', width: 200 },

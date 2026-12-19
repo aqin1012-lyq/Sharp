@@ -5,8 +5,8 @@
       <span class="eyebrow">Mailbox</span>
       <h1 class="display">邮件取件</h1>
       <p class="lede">
-        实时拉取 Outlook / Gmail 收件箱与垃圾箱的最新邮件并自动提取验证码。
-        Outlook 走微软 Graph；Gmail 走 IMAP（OAuth 或应用专用密码）。凭据可粘贴原始串、从已入库账号选择，或手动填写。
+        读取 Outlook、Gmail 和 012e 的最新邮件，自动提取验证码。
+        Gmail 可使用 Google 只读授权，也支持手动 OAuth 凭据和应用专用密码。
       </p>
     </div>
 
@@ -23,7 +23,7 @@
 
       <el-form label-width="90px" class="entry-form">
         <el-form-item label="服务商">
-          <el-radio-group v-model="provider" class="type-chips" @change="onProviderChange">
+          <el-radio-group v-model="provider" class="type-chips" :disabled="!!gmailAction" @change="onProviderChange">
             <el-radio-button value="outlook">Outlook</el-radio-button>
             <el-radio-button value="gmail">Gmail</el-radio-button>
             <el-radio-button value="012e">012e</el-radio-button>
@@ -31,13 +31,39 @@
         </el-form-item>
 
         <el-form-item v-if="provider === 'gmail'" label="认证方式">
-          <el-radio-group v-model="gmailAuth" class="type-chips">
-            <el-radio-button value="oauth">OAuth</el-radio-button>
+          <el-radio-group v-model="gmailAuth" class="type-chips" :disabled="!!gmailAction">
             <el-radio-button value="password">应用专用密码</el-radio-button>
+            <el-radio-button value="google">Google 授权</el-radio-button>
+            <el-radio-button value="oauth">手动 OAuth</el-radio-button>
           </el-radio-group>
         </el-form-item>
 
-        <el-form-item label="来源">
+        <el-form-item v-if="usesGoogle" label="授权状态">
+          <div class="mail-connection">
+            <div class="mail-connection-row">
+              <template v-if="gmailConnection">
+                <el-tag type="success" effect="plain">已连接</el-tag>
+                <span class="mail-connection-email">{{ gmailConnection.email }}</span>
+                <span class="mail-connection-detail">有效至 {{ fmtDate(gmailConnection.expiresAt) }}</span>
+                <el-button
+                  :loading="gmailAction === 'disconnect'"
+                  :disabled="loading || !!gmailAction"
+                  @click="handleGmailDisconnect"
+                >断开连接</el-button>
+              </template>
+              <span v-else-if="gmailAction === 'complete'" role="status">正在完成 Google 授权…</span>
+              <template v-else>
+                <el-button type="primary" plain :loading="gmailAction === 'authorize'" @click="handleGmailAuthorize">
+                  使用 Google 授权
+                </el-button>
+                <span class="mail-connection-detail">授予 Gmail 邮件读取权限</span>
+              </template>
+            </div>
+            <span v-if="gmailError" class="mail-connection-error" role="alert">{{ gmailError }}</span>
+          </div>
+        </el-form-item>
+
+        <el-form-item v-else label="来源">
           <el-radio-group v-model="source" class="type-chips">
             <el-radio-button value="paste">粘贴原始串</el-radio-button>
             <el-radio-button value="account">从已存账号</el-radio-button>
@@ -46,7 +72,7 @@
         </el-form-item>
 
         <!-- 粘贴原始串 -->
-        <template v-if="source === 'paste'">
+        <template v-if="!usesGoogle && source === 'paste'">
           <el-form-item label="原始串">
             <div class="paste-block">
               <el-input
@@ -72,7 +98,7 @@
         </template>
 
         <!-- 从已存账号 -->
-        <template v-else-if="source === 'account'">
+        <template v-else-if="!usesGoogle && source === 'account'">
           <el-form-item label="选择账号">
             <el-select
               v-model="accountId"
@@ -80,7 +106,7 @@
               remote
               clearable
               reserve-keyword
-              :placeholder="`按邮箱 / 备用邮箱 / UUID 搜索已入库的 ${providerLabel} 账号`"
+              :placeholder="usesSavedGmail ? '按邮箱搜索已入库的 Gmail 账号' : `按邮箱 / 备用邮箱 / UUID 搜索已入库的 ${providerLabel} 账号`"
               :remote-method="searchAccounts"
               :loading="accLoading"
               style="width: 100%; max-width: 460px"
@@ -94,7 +120,45 @@
               />
             </el-select>
           </el-form-item>
-          <el-form-item v-if="accountId" label="已选">
+          <el-form-item v-if="savedGmailSelection" label="取件状态">
+            <div class="mail-connection">
+              <div class="mail-connection-row">
+                <span v-if="savedGmailSelection.action === 'check'" role="status">正在检查绑定…</span>
+                <template v-else-if="savedGmailSelection.connected">
+                  <el-tag type="success" effect="plain">已绑定</el-tag>
+                  <el-button
+                    :loading="savedGmailSelection.action === 'disconnect'"
+                    :disabled="loading || !!savedGmailSelection.action"
+                    @click="handleSavedGmailDisconnect"
+                  >解除绑定并移除密码</el-button>
+                </template>
+                <template v-else>
+                  <el-input
+                    v-model="savedGmailAppPassword"
+                    type="password"
+                    autocomplete="new-password"
+                    aria-label="Gmail 应用专用密码"
+                    placeholder="输入 Gmail 应用专用密码"
+                    class="gmail-app-password"
+                    :disabled="!!savedGmailSelection.action"
+                    @keydown.enter.prevent="handleSavedGmailVerify"
+                  />
+                  <el-button
+                    type="primary"
+                    plain
+                    :loading="savedGmailSelection.action === 'verify'"
+                    :disabled="!savedGmailAppPassword.trim() || !!savedGmailSelection.action"
+                    @click="handleSavedGmailVerify"
+                  >验证并保存</el-button>
+                </template>
+              </div>
+              <div v-if="!savedGmailSelection.connected && savedGmailSelection.action !== 'check'" class="mail-connection-detail">
+                验证成功后，Sharp 会在服务端加密保存应用专用密码，用于后续取件。
+              </div>
+              <span v-if="savedGmailSelection.error" class="mail-connection-error" role="alert">{{ savedGmailSelection.error }}</span>
+            </div>
+          </el-form-item>
+          <el-form-item v-else-if="accountId && !usesSavedGmail" label="已选">
             <span class="parse-echo">
               <span class="echo-item"><i>邮箱</i>{{ parsed.email || '—' }}</span>
               <span v-for="k in credKeys" :key="k" class="echo-item">
@@ -108,12 +172,23 @@
         </template>
 
         <!-- 手动填写 -->
-        <template v-else>
+        <template v-else-if="!usesGoogle">
           <el-form-item v-if="provider !== '012e'" label="邮箱">
             <el-input v-model="manual.email" :placeholder="provider === 'gmail' ? 'xxx@gmail.com' : 'xxx@outlook.com'" style="max-width: 460px" />
           </el-form-item>
           <el-form-item v-for="k in credKeys" :key="k" :label="credLabel[k]">
-            <el-input v-model="manual[k]" :placeholder="credPlaceholder[k]" style="max-width: 460px" />
+            <el-input
+              v-model="manual[k]"
+              :type="k === 'password' ? 'password' : 'text'"
+              :autocomplete="k === 'password' ? 'new-password' : undefined"
+              :placeholder="credPlaceholder[k]"
+              style="max-width: 460px"
+            />
+          </el-form-item>
+          <el-form-item v-if="usesManualGmailPassword">
+            <span class="mail-connection-detail">
+              取件成功后，Sharp 会在服务端加密保存应用专用密码。下次取件可通过「从已存账号」选择该邮箱。
+            </span>
           </el-form-item>
         </template>
 
@@ -133,7 +208,7 @@
 
       <div class="toolbar">
         <el-button type="primary" :loading="loading" :disabled="!canFetch" @click="handleFetch">
-          {{ loading ? '取件中…' : '取件' }}
+          {{ loading ? '取件中…' : usesManualGmailPassword ? '取件并保存' : '取件' }}
         </el-button>
         <el-button :disabled="loading" @click="clearAll">清空</el-button>
         <span v-if="disabledReason" class="disabled-reason">{{ disabledReason }}</span>
@@ -225,21 +300,48 @@
         </div>
       </div>
       <div v-else class="empty-state">
-        {{ loading ? `正在从 ${providerLabel} 拉取最新邮件…` : '填好凭据后点「取件」，最新邮件会显示在这里；含验证码的邮件会自动高亮。' }}
+        {{ loading ? `正在从 ${providerLabel} 拉取最新邮件…` : '取件后，最新邮件和提取的验证码会显示在这里。' }}
       </div>
     </el-card>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, computed, watch } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
-import { fetchMail } from '../api/mail'
+import {
+  authorizeGmail,
+  completeGmailAuthorization,
+  disconnectGmail,
+  disconnectSavedGmailAccount,
+  fetchMail,
+  getSavedGmailConnection,
+  listSavedGmailAccounts,
+  verifySavedGmailConnection
+} from '../api/mail'
+import {
+  getGmailConnectionKey,
+  parseGmailConnection,
+  readGmailConnection,
+  takeGmailCallback,
+  writeGmailConnection
+} from '../api/gmailConnection'
 import { listEmail } from '../api/email'
 
-const provider = ref('outlook')        // outlook | gmail | 012e
-const gmailAuth = ref('oauth')         // oauth | password（仅 gmail）
+let gmailConnectionKey = getGmailConnectionKey()
+let gmailCallback = takeGmailCallback(gmailConnectionKey)
+const gmailConnection = ref(readGmailConnection(gmailConnectionKey))
+const gmailAction = ref('')
+const gmailError = ref('')
+let gmailExpiryTimer
+
+const provider = ref(gmailCallback || gmailConnection.value ? 'gmail' : 'outlook')
+const gmailAuth = ref(provider.value === 'gmail' ? 'google' : 'password')
+const usesGoogle = computed(() => provider.value === 'gmail' && gmailAuth.value === 'google')
 const source = ref('account')
+const usesGmailPassword = computed(() => provider.value === 'gmail' && gmailAuth.value === 'password')
+const usesSavedGmail = computed(() => usesGmailPassword.value && source.value === 'account')
+const usesManualGmailPassword = computed(() => usesGmailPassword.value && source.value === 'manual')
 const folder = ref('all')
 const limit = ref(10)
 const loading = ref(false)
@@ -249,6 +351,115 @@ const viewMode = reactive({})          // 每封邮件的正文视图：html | t
 const fetchedAt = ref('')
 
 const providerLabel = computed(() => ({ gmail: 'Gmail', '012e': '012e' }[provider.value] || 'Outlook'))
+
+async function handleGmailAuthorize() {
+  if (gmailAction.value) return
+  const key = getGmailConnectionKey()
+  if (!key) return
+  gmailError.value = ''
+  gmailAction.value = 'authorize'
+  try {
+    const res = await authorizeGmail()
+    if (key !== getGmailConnectionKey()) return
+    if (!res.data?.authorizationUrl) throw new Error('未获取到 Google 授权地址')
+    window.location.assign(res.data.authorizationUrl)
+  } catch (error) {
+    gmailError.value = error.message || '暂时无法发起 Google 授权，请重试。'
+  } finally {
+    gmailAction.value = ''
+  }
+}
+
+async function handleGmailCallback({ error, code, state, connectionKey }) {
+  if (error) {
+    gmailError.value = error === 'access_denied' ? '已取消 Google 授权。' : 'Google 授权失败，请重试。'
+    return
+  }
+  if (!code || !state) {
+    gmailError.value = 'Google 授权返回信息不完整，请重新授权。'
+    return
+  }
+  if (connectionKey !== getGmailConnectionKey()) return
+  gmailAction.value = 'complete'
+  try {
+    const res = await completeGmailAuthorization({ code, state })
+    if (connectionKey !== getGmailConnectionKey()) return
+    const connection = parseGmailConnection(res.data)
+    if (!connection) throw new Error('未获取到 Gmail 连接，请重新授权。')
+    writeGmailConnection(connectionKey, connection)
+    gmailConnection.value = connection
+  } catch (failure) {
+    gmailError.value = failure.message || '无法完成 Google 授权，请重试。'
+  } finally {
+    gmailAction.value = ''
+  }
+}
+
+function forgetGmailConnection(message = '') {
+  writeGmailConnection(gmailConnectionKey, null)
+  gmailConnection.value = null
+  gmailError.value = message
+  if (usesGoogle.value) {
+    clearMailResults()
+    fetchedAt.value = ''
+  }
+}
+
+async function handleGmailDisconnect() {
+  if (!gmailConnection.value || gmailAction.value || loading.value) return
+  const { connectionId } = gmailConnection.value
+  gmailError.value = ''
+  gmailAction.value = 'disconnect'
+  try {
+    await disconnectGmail(connectionId)
+    if (gmailConnection.value?.connectionId === connectionId) forgetGmailConnection()
+  } catch (error) {
+    if (gmailConnection.value?.connectionId === connectionId) {
+      if (error.code === 409) forgetGmailConnection(error.message)
+      else gmailError.value = error.message || '无法断开 Gmail 连接，请重试。'
+    }
+  } finally {
+    gmailAction.value = ''
+  }
+}
+
+function syncGmailAuth() {
+  const currentKey = getGmailConnectionKey()
+  if (currentKey !== gmailConnectionKey) {
+    forgetGmailConnection()
+    gmailConnectionKey = currentKey
+    if (usesSavedGmail.value) {
+      resetAccountSelection()
+      if (currentKey) searchAccounts()
+    }
+  }
+}
+
+watch(gmailConnection, (connection) => {
+  clearTimeout(gmailExpiryTimer)
+  if (!connection) return
+
+  function checkExpiry() {
+    const remaining = Date.parse(connection.expiresAt) - Date.now()
+    if (remaining <= 0) {
+      forgetGmailConnection('Google 授权已过期，请重新授权。')
+      return
+    }
+    gmailExpiryTimer = setTimeout(checkExpiry, Math.min(remaining, 2_147_483_647))
+  }
+  checkExpiry()
+}, { immediate: true })
+
+onMounted(() => {
+  window.addEventListener('storage', syncGmailAuth)
+  const callback = gmailCallback
+  gmailCallback = null
+  if (callback) handleGmailCallback(callback)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('storage', syncGmailAuth)
+  clearTimeout(gmailExpiryTimer)
+})
 
 /* —— 各服务商/认证方式需要的凭据字段 —— */
 const credLabel = { refreshToken: 'refreshToken', clientId: 'clientId', clientSecret: 'clientSecret', password: '应用专用密码', extraUrl: '取件链接' }
@@ -321,32 +532,104 @@ const accountId = ref(null)
 const accountOptions = ref([])
 const accLoading = ref(false)
 const selectedAccount = ref(null)
+const savedGmailSelection = ref(null)
+const savedGmailAppPassword = ref('')
+let accountSearchRevision = 0
+let accountSearchKeyword
 
 async function searchAccounts(keyword) {
+  const revision = ++accountSearchRevision
+  const searchSavedGmail = usesSavedGmail.value
+  accountSearchKeyword = keyword
   accLoading.value = true
   try {
-    const res = await listEmail({ emailType: provider.value, keyword: keyword || undefined, page: 1, size: 20 })
-    accountOptions.value = res.data.records || []
+    const res = searchSavedGmail
+      ? await listSavedGmailAccounts(keyword)
+      : await listEmail({ emailType: provider.value, keyword: keyword || undefined, page: 1, size: 20 })
+    if (revision === accountSearchRevision) {
+      accountOptions.value = searchSavedGmail ? res.data || [] : res.data.records || []
+    }
   } catch {
-    accountOptions.value = []
+    if (revision === accountSearchRevision) accountOptions.value = []
   } finally {
-    accLoading.value = false
+    if (revision === accountSearchRevision) accLoading.value = false
   }
 }
 function onAccountChange(id) {
   selectedAccount.value = accountOptions.value.find((a) => a.id === id) || null
 }
 
+function isCurrentSavedGmailSelection(selection) {
+  return usesSavedGmail.value && savedGmailSelection.value === selection && accountId.value === selection.accountId &&
+    getGmailConnectionKey() === gmailConnectionKey
+}
+
+async function updateSavedGmailConnection(action, request) {
+  const selection = savedGmailSelection.value
+  if (!selection || selection.action || !isCurrentSavedGmailSelection(selection)) return
+  selection.action = action
+  selection.error = ''
+  try {
+    const res = await request(selection.accountId)
+    if (!isCurrentSavedGmailSelection(selection)) return
+    selection.connected = res?.data?.connected === true
+    if (action === 'disconnect') {
+      clearMailResults()
+      fetchedAt.value = ''
+    }
+  } catch (error) {
+    if (isCurrentSavedGmailSelection(selection)) {
+      if (error.code === 409) selection.connected = false
+      selection.error = error.message || 'Gmail 绑定操作失败，请重试。'
+    }
+  } finally {
+    if (isCurrentSavedGmailSelection(selection)) selection.action = ''
+  }
+}
+
+function handleSavedGmailVerify() {
+  const password = savedGmailAppPassword.value.replace(/\s/g, '')
+  if (!password || savedGmailSelection.value?.action) return
+  savedGmailAppPassword.value = ''
+  updateSavedGmailConnection('verify', (id) => verifySavedGmailConnection(id, password))
+}
+
+function handleSavedGmailDisconnect() {
+  updateSavedGmailConnection('disconnect', disconnectSavedGmailAccount)
+}
+
+watch([usesSavedGmail, accountId], ([enabled, id]) => {
+  if (enabled || savedGmailSelection.value) {
+    clearMailResults()
+    fetchedAt.value = ''
+  }
+  savedGmailAppPassword.value = ''
+  savedGmailSelection.value = enabled && id ? { accountId: id, connected: false, action: '', error: '' } : null
+  if (savedGmailSelection.value) updateSavedGmailConnection('check', getSavedGmailConnection)
+})
+
 /* —— 手动填写（含所有可能字段） —— */
 const manual = reactive({ email: '', refreshToken: '', clientId: '', clientSecret: '', password: '', extraUrl: '' })
 
 /* 切换服务商时重置账号选择与列表，避免跨服务商串号 */
 function onProviderChange() {
+  if (provider.value === 'gmail') {
+    gmailAuth.value = 'password'
+    source.value = 'account'
+  }
+}
+function resetAccountSelection() {
+  accountSearchRevision++
+  accountSearchKeyword = undefined
+  accLoading.value = false
   accountId.value = null
   selectedAccount.value = null
   accountOptions.value = []
 }
-watch([provider, gmailAuth], () => { accountId.value = null; selectedAccount.value = null })
+watch([provider, gmailAuth, usesSavedGmail], () => {
+  resetAccountSelection()
+  if (usesSavedGmail.value) searchAccounts()
+}, { immediate: true })
 
 /* —— 粘贴串按内容特征识别字段（不依赖字段顺序，容忍夹带说明段） —— */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -383,6 +666,7 @@ function detectFromSegments(segs) {
 
 /* —— 归一化出当前凭据 —— */
 const parsed = computed(() => {
+  if (usesGoogle.value || usesSavedGmail.value) return {}
   let base = {}
   if (source.value === 'paste') {
     const segs = rawStr.value.trim().split(/-{3,}/).map((x) => x.trim()).filter(Boolean)
@@ -410,6 +694,11 @@ const parsed = computed(() => {
 })
 
 const canFetch = computed(() => {
+  if (usesGoogle.value) return !!gmailConnection.value && !gmailAction.value
+  if (usesSavedGmail.value) {
+    const selection = savedGmailSelection.value
+    return !!selection?.connected && selection.accountId === accountId.value && !selection.action
+  }
   if (source.value === 'account') {
     if (!accountId.value) return false
     // gmail oauth 需要 clientSecret（库中无则用补充框）
@@ -424,6 +713,10 @@ const canFetch = computed(() => {
 /* 取件按钮为何不可点 —— 让缺失项对用户可见 */
 const disabledReason = computed(() => {
   if (canFetch.value) return ''
+  if (usesGoogle.value) return gmailAction.value || gmailError.value ? '' : '请先完成 Google 授权'
+  if (usesSavedGmail.value && accountId.value) {
+    return savedGmailSelection.value?.action || savedGmailSelection.value?.error ? '' : '请先验证 Gmail 应用专用密码'
+  }
   if (source.value === 'account') {
     if (!accountId.value) return '请先选择账号'
     if (provider.value === 'gmail' && gmailAuth.value === 'oauth' && !parsed.value.clientSecret) {
@@ -451,30 +744,60 @@ function mask(v) {
 }
 
 async function handleFetch() {
+  if (loading.value || !canFetch.value) return
+  if (usesGoogle.value || usesSavedGmail.value) {
+    syncGmailAuth()
+    if (!canFetch.value) return
+  }
+  const saveGmailAccount = usesManualGmailPassword.value
+  const saveAuthKey = saveGmailAccount ? getGmailConnectionKey() : ''
+  if (saveGmailAccount && !saveAuthKey) return
+  const savedSelection = usesSavedGmail.value ? savedGmailSelection.value : null
+  const connection = usesGoogle.value ? gmailConnection.value : null
+  if (connection && Date.parse(connection.expiresAt) <= Date.now()) {
+    forgetGmailConnection('Google 授权已过期，请重新授权。')
+    return
+  }
   loading.value = true
-  messages.value = []
-  for (const k of Object.keys(expanded)) delete expanded[k]
-  for (const k of Object.keys(viewMode)) delete viewMode[k]
+  clearMailResults()
   try {
     const payload = { provider: provider.value, folder: folder.value, limit: limit.value }
     if (provider.value === 'gmail') payload.authMode = gmailAuth.value
-    if (source.value === 'account') {
+    if (connection) {
+      payload.connectionId = connection.connectionId
+    } else if (source.value === 'account') {
       payload.accountId = accountId.value
       // 账号缺 clientSecret 时用补充框
       if (provider.value === 'gmail' && gmailAuth.value === 'oauth') payload.clientSecret = parsed.value.clientSecret
     } else {
       Object.assign(payload, parsed.value)
     }
+    if (saveGmailAccount) payload.saveGmailAccount = true
     const res = await fetchMail(payload)
+    if (saveGmailAccount && saveAuthKey !== getGmailConnectionKey()) return
+    if (savedSelection && !isCurrentSavedGmailSelection(savedSelection)) return
+    if (connection && (!usesGoogle.value || gmailConnection.value?.connectionId !== connection.connectionId ||
+        getGmailConnectionKey() !== gmailConnectionKey)) return
     messages.value = res.data || []
-    if (!messages.value.length) {
+    if (saveGmailAccount) {
+      if (manual.email.trim() === payload.email && manual.password.trim() === payload.password) manual.password = ''
+      if (usesSavedGmail.value) searchAccounts(accountSearchKeyword)
+      const count = messages.value.length
+      ElMessage.success(count ? `Gmail 账号已保存，取到 ${count} 封邮件` : 'Gmail 账号已保存，该文件夹暂无邮件')
+    } else if (!messages.value.length) {
       ElMessage.info('该文件夹暂无邮件')
     } else {
       ElMessage.success(`取到 ${messages.value.length} 封邮件`)
     }
     fetchedAt.value = new Date().toLocaleTimeString()
-  } catch {
-    // 错误信息已由 request 拦截器统一 ElMessage 提示（含服务端返回原文）
+  } catch (error) {
+    if (savedSelection && error.code === 409 && isCurrentSavedGmailSelection(savedSelection)) {
+      savedSelection.connected = false
+      savedSelection.error = error.message || 'Gmail 应用专用密码已失效，请重新验证并保存。'
+    }
+    if (connection && error.code === 409 && gmailConnection.value?.connectionId === connection.connectionId) {
+      forgetGmailConnection(error.message || 'Google 授权已失效，请重新授权。')
+    }
   } finally {
     loading.value = false
   }
@@ -532,8 +855,15 @@ function autoHeight(e) {
   setTimeout(measure, 600)
 }
 
+function clearMailResults() {
+  messages.value = []
+  for (const k of Object.keys(expanded)) delete expanded[k]
+  for (const k of Object.keys(viewMode)) delete viewMode[k]
+}
+
 function clearAll() {
   rawStr.value = ''
+  savedGmailAppPassword.value = ''
   accountId.value = null
   selectedAccount.value = null
   manual.email = ''
@@ -542,10 +872,8 @@ function clearAll() {
   manual.clientSecret = ''
   manual.password = ''
   manual.extraUrl = ''
-  messages.value = []
+  clearMailResults()
   fetchedAt.value = ''
-  for (const k of Object.keys(expanded)) delete expanded[k]
-  for (const k of Object.keys(viewMode)) delete viewMode[k]
 }
 
 function fmtDate(iso) {
@@ -607,6 +935,13 @@ async function copyText(text, msg) {
   border-color: var(--accent);
   color: var(--accent);
 }
+
+.mail-connection { width: 100%; }
+.mail-connection-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.mail-connection-email { overflow-wrap: anywhere; }
+.mail-connection-detail { color: var(--muted); font-size: 12px; }
+.mail-connection-error { display: block; color: var(--el-color-danger); font-size: 12px; line-height: 1.5; margin-top: 6px; }
+.gmail-app-password { width: min(100%, 250px); }
 
 .paste-block { width: 100%; }
 .raw-input :deep(.el-textarea__inner) {

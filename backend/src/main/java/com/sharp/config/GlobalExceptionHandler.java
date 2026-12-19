@@ -1,6 +1,7 @@
 package com.sharp.config;
 
 import com.sharp.common.Result;
+import com.sharp.service.GmailConnectionException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -25,6 +26,11 @@ public class GlobalExceptionHandler {
         // 业务类错误（凭据/取件失败等），记消息便于排障，不打堆栈
         log.warn("业务异常: {}", e.getMessage());
         return Result.fail(e.getMessage());
+    }
+
+    @ExceptionHandler(GmailConnectionException.class)
+    public Result<Void> handleGmailConnection(GmailConnectionException e) {
+        return new Result<>(409, e.getMessage(), null);
     }
 
     @ExceptionHandler(Exception.class)

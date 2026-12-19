@@ -17,6 +17,10 @@
           <el-icon><Message /></el-icon>
           <span>邮箱管理</span>
         </el-menu-item>
+        <el-menu-item index="/email-batch-copy">
+          <el-icon><CopyDocument /></el-icon>
+          <span>批量复制</span>
+        </el-menu-item>
         <el-menu-item index="/mail-reader">
           <el-icon><Promotion /></el-icon>
           <span>邮件取件</span>
@@ -24,6 +28,18 @@
         <el-menu-item index="/apple">
           <el-icon><Iphone /></el-icon>
           <span>Apple ID 录入</span>
+        </el-menu-item>
+        <el-menu-item index="/claude">
+          <el-icon><MagicStick /></el-icon>
+          <span>Claude 账号</span>
+        </el-menu-item>
+        <el-menu-item index="/supplier">
+          <el-icon><Connection /></el-icon>
+          <span>供应商管理</span>
+        </el-menu-item>
+        <el-menu-item index="/proxy-tools">
+          <el-icon><Tools /></el-icon>
+          <span>代理工具</span>
         </el-menu-item>
         <el-menu-item index="/stats">
           <el-icon><DataAnalysis /></el-icon>

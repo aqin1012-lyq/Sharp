@@ -21,7 +21,9 @@ request.interceptors.response.use(
     const res = response.data
     if (res.code !== undefined && res.code !== 200) {
       ElMessage.error(res.message || '请求失败')
-      return Promise.reject(new Error(res.message || 'Error'))
+      const error = new Error(res.message || 'Error')
+      error.code = res.code
+      return Promise.reject(error)
     }
     return res
   },

@@ -109,6 +109,29 @@ class EmailParserServiceTest {
     }
 
     @Test
+    void testAntigravityAuthorizationUrlField() {
+        String raw = "a@gmail.com----pwd----2FA----recovery@example.com----https://antigravity.example/auth";
+        EmailAccount a = parser.parseLine("gmail", raw, List.of(
+                "email", "password", "authKey", "recoveryEmail", "antigravityAuthUrl"));
+        assertEquals("a@gmail.com", a.getEmail());
+        assertEquals("pwd", a.getPassword());
+        assertEquals("2FA", a.getAuthKey());
+        assertEquals("recovery@example.com", a.getRecoveryEmail());
+        assertEquals("https://antigravity.example/auth", a.getAntigravityAuthUrl());
+    }
+
+    @Test
+    void testAntigravityAuthorizationUrlMissingKeepsLegacyFields() {
+        String raw = "a@gmail.com----pwd----recovery@example.com----2FA----https://2fa.example/auth";
+        EmailAccount a = parser.parseLine("gmail", raw, List.of(
+                "email", "password", "recoveryEmail", "authKey", "extraUrl", "antigravityAuthUrl"));
+        assertEquals("recovery@example.com", a.getRecoveryEmail());
+        assertEquals("2FA", a.getAuthKey());
+        assertEquals("https://2fa.example/auth", a.getExtraUrl());
+        assertNull(a.getAntigravityAuthUrl());
+    }
+
+    @Test
     void testEmptyFieldsFallsBackToDefaultRules() {
         String raw = "2w4vsfe430@012e.com----0m87---http://a.com";
         EmailAccount a = parser.parseLine("012e", raw, List.of());

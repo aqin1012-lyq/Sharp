@@ -71,3 +71,14 @@ gmail-reader:
   connect-timeout-ms: ${GMAIL_CONNECT_TIMEOUT:15000}
   # 读信要逐封拉正文，高延迟网络下放宽读超时（前端 fetchMail 超时须 ≥ 此值）
   read-timeout-ms: ${GMAIL_READ_TIMEOUT:45000}
+
+# 浏览器 Google 授权。回调地址应与 Google OAuth 客户端登记的地址完全一致。
+gmail-oauth:
+  client-id: ${GMAIL_OAUTH_CLIENT_ID:}
+  client-secret: ${GMAIL_OAUTH_CLIENT_SECRET:}
+  redirect-uri: ${GMAIL_OAUTH_REDIRECT_URI:http://localhost:5173/mail-reader}
+  api-base: ${GMAIL_OAUTH_API_BASE:https://gmail.googleapis.com/gmail/v1}
+
+# 已验证的 Gmail 应用专用密码在此目录加密保存。
+gmail-app-password:
+  store-dir: ${GMAIL_APP_PASSWORD_STORE_DIR:./.sharp-data/gmail}

@@ -51,6 +51,7 @@ public class EmailParserService {
             Map.entry("country", EmailAccount::setCountry),
             Map.entry("authKey", EmailAccount::setAuthKey),
             Map.entry("extraUrl", EmailAccount::setExtraUrl),
+            Map.entry("antigravityAuthUrl", EmailAccount::setAntigravityAuthUrl),
             Map.entry("refreshToken", EmailAccount::setRefreshToken),
             Map.entry("clientId", EmailAccount::setClientId),
             Map.entry("note", EmailAccount::setNote),
@@ -181,6 +182,7 @@ public class EmailParserService {
             "regYear", 16,
             "country", 64,
             "extraUrl", 1024,
+            "antigravityAuthUrl", 2048,
             "clientId", 128,
             "note", 1024,
             "uuid", 128

@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import Layout from '../layout/Layout.vue'
 import { isLoggedIn } from '../api/auth'
+import { captureGmailCallback } from '../api/gmailConnection'
 
 const routes = [
   {
@@ -27,6 +28,12 @@ const routes = [
         meta: { title: '邮箱管理' }
       },
       {
+        path: 'email-batch-copy',
+        name: 'EmailBatchCopy',
+        component: () => import('../views/EmailBatchCopy.vue'),
+        meta: { title: '批量复制' }
+      },
+      {
         path: 'mail-reader',
         name: 'MailReader',
         component: () => import('../views/MailReader.vue'),
@@ -39,6 +46,34 @@ const routes = [
         meta: { title: 'Apple ID 录入' }
       },
       {
+        path: 'claude',
+        name: 'ClaudeManage',
+        component: () => import('../views/ClaudeManage.vue'),
+        meta: { title: 'Claude 账号' }
+      },
+      {
+        path: 'supplier',
+        name: 'SupplierManage',
+        component: () => import('../views/SupplierManage.vue'),
+        meta: { title: '供应商管理' }
+      },
+      {
+        path: 'proxy-tools',
+        name: 'ProxyTools',
+        component: () => import('../views/ProxyTools.vue'),
+        meta: { title: '代理工具' }
+      },
+      {
+        path: 'proxy-format',
+        name: 'ProxyFormat',
+        redirect: (to) => ({ name: 'ProxyTools', query: { ...to.query, tab: 'format' }, hash: to.hash })
+      },
+      {
+        path: 'proxy-quality',
+        name: 'ProxyQuality',
+        redirect: (to) => ({ name: 'ProxyTools', query: { ...to.query, tab: 'quality' }, hash: to.hash })
+      },
+      {
         path: 'stats',
         name: 'StatsEntry',
         component: () => import('../views/StatsEntry.vue'),
@@ -47,6 +82,8 @@ const routes = [
     ]
   }
 ]
+
+captureGmailCallback()
 
 const router = createRouter({
   history: createWebHistory(),

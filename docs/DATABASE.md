@@ -130,11 +130,18 @@ ALTER TABLE `email_account`
     ADD KEY `idx_uuid` (`uuid`);
 ```
 
-执行后自检列数应为 19：
+执行后自检列数应为 20：
 
 ```sql
 SELECT COUNT(*) FROM information_schema.COLUMNS
 WHERE TABLE_SCHEMA = 'sharp' AND TABLE_NAME = 'email_account';
+```
+
+已有库还需补充 Antigravity 授权链接字段：
+
+```sql
+ALTER TABLE `email_account`
+    ADD COLUMN `antigravity_auth_url` VARCHAR(2048) DEFAULT NULL COMMENT 'Antigravity 授权链接' AFTER `extra_url`;
 ```
 
 ---

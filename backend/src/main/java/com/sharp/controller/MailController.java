@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * 邮件取件接口（复刻 2fa.run/mail）。支持 Outlook(Graph) 与 Gmail(IMAP：OAuth 或应用专用密码)。
+ * 邮件取件接口。支持 Outlook、Gmail 和 012e。
  * 具体编排在 {@link MailFetchService}，Apple 的倒推接码复用同一套逻辑。
  */
 @RestController
